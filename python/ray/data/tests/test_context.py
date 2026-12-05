@@ -1,3 +1,6 @@
+import logging
+import sys
+
 import pytest
 
 import ray
@@ -131,6 +134,22 @@ def test_use_external_hash_shuffle_alias(monkeypatch):
     assert _deduce_default_enable_disk_shuffle() is True
     monkeypatch.setenv("RAY_DATA_ENABLE_DISK_SHUFFLE", "0")
     assert _deduce_default_enable_disk_shuffle() is False
+
+
+def test_disk_shuffle_default_without_pyarrow_flight(monkeypatch, caplog):
+    """Without ``pyarrow.flight``, the default falls back to the object store
+    with a warning, while an explicit setting is kept."""
+    monkeypatch.delenv("RAY_DATA_ENABLE_EXTERNAL_SHUFFLE", raising=False)
+    monkeypatch.delenv("RAY_DATA_ENABLE_DISK_SHUFFLE", raising=False)
+    # A `None` entry makes `import pyarrow.flight` raise ImportError.
+    monkeypatch.setitem(sys.modules, "pyarrow.flight", None)
+
+    with caplog.at_level(logging.WARNING, logger="ray.data.context"):
+        assert _deduce_default_enable_disk_shuffle() is False
+    assert "pyarrow.flight" in caplog.text
+
+    monkeypatch.setenv("RAY_DATA_ENABLE_DISK_SHUFFLE", "1")
+    assert _deduce_default_enable_disk_shuffle() is True
 
 
 def test_enable_ray_data_reconstruction_defaults_false():

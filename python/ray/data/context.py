@@ -159,15 +159,39 @@ DEFAULT_SHUFFLE_INPUT_BATCH_BYTES = env_integer(
 )
 
 
+def _pyarrow_flight_available() -> bool:
+    # The disk-based shuffle serves its files over Arrow Flight. Some pyarrow
+    # builds can't load it (conda-forge ``pyarrow`` doesn't depend on
+    # ``libarrow-flight``) while ``pyarrow/flight.py`` is still there, so only an
+    # actual import tells.
+    try:
+        import pyarrow.flight  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def _deduce_default_enable_disk_shuffle() -> bool:
-    legacy = env_bool("RAY_DATA_ENABLE_EXTERNAL_SHUFFLE", True)
     if "RAY_DATA_ENABLE_EXTERNAL_SHUFFLE" in os.environ:
         logger.warning(
             "RAY_DATA_ENABLE_EXTERNAL_SHUFFLE is deprecated, please use "
             "RAY_DATA_ENABLE_DISK_SHUFFLE instead"
         )
+        legacy = env_bool("RAY_DATA_ENABLE_EXTERNAL_SHUFFLE", True)
+        return env_bool("RAY_DATA_ENABLE_DISK_SHUFFLE", legacy)
 
-    return env_bool("RAY_DATA_ENABLE_DISK_SHUFFLE", legacy)
+    if "RAY_DATA_ENABLE_DISK_SHUFFLE" in os.environ:
+        return env_bool("RAY_DATA_ENABLE_DISK_SHUFFLE", True)
+
+    if not _pyarrow_flight_available():
+        logger.warning(
+            "pyarrow.flight can't be imported, so Ray Data shuffles through the "
+            "object store instead of the disk-based shuffle. To use the "
+            "disk-based shuffle, install a pyarrow build with Flight (for "
+            "conda-forge, `pyarrow-all` or `libarrow-flight`)."
+        )
+        return False
+    return True
 
 
 DEFAULT_ENABLE_DISK_SHUFFLE = _deduce_default_enable_disk_shuffle()
@@ -956,7 +980,8 @@ class DataContext:
             ``repartition()`` with keys or shuffle, aggregations, and joins under
             the ``SHUFFLE_V2`` strategy use the disk-based (file-transport)
             shuffle instead of the object store. Defaults to the ``RAY_DATA_ENABLE_DISK_SHUFFLE``
-            environment variable (``True`` when unset). Set it to ``False``, or
+            environment variable (``True`` when unset, unless ``pyarrow.flight``
+            can't be imported). Set it to ``False``, or
             ``RAY_DATA_ENABLE_DISK_SHUFFLE=0``, to shuffle through the object
             store instead. Deprecated
             aliases: ``use_external_hash_shuffle`` and the
