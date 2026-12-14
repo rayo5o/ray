@@ -5543,13 +5543,23 @@ def from_pandas(
         dfs = [dfs]
 
     if override_num_blocks is not None:
+        if override_num_blocks <= 0:
+            raise ValueError("override_num_blocks must be > 0")
         if len(dfs) > 1:
             # I assume most users pass a single DataFrame as input. For simplicity, I'm
             # concatenating DataFrames, even though it's not efficient.
             ary = pd.concat(dfs, axis=0)
         else:
             ary = dfs[0]
-        dfs = np.array_split(ary, override_num_blocks)
+        from ray.data._internal.execution.operators.map_operator import _splitrange
+
+        # `np.array_split` returns NumPy arrays instead of DataFrames on pandas 3.
+        # Slice with the same sizes; contiguous slices don't copy the rows.
+        dfs = []
+        start = 0
+        for size in _splitrange(len(ary), override_num_blocks):
+            dfs.append(ary.iloc[start : start + size])
+            start += size
 
     from ray.data.util.data_batch_conversion import (
         _cast_ndarray_columns_to_tensor_extension,

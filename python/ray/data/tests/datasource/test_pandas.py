@@ -70,6 +70,29 @@ def test_from_pandas_override_num_blocks(num_inputs, ray_start_regular_shared):
     assert ds.materialize().num_blocks() == 2
 
 
+@pytest.mark.parametrize("num_rows,num_blocks", [(5, 3), (2, 4)])
+def test_from_pandas_override_num_blocks_split(
+    num_rows, num_blocks, ray_start_regular_shared
+):
+    df = pd.DataFrame({"number": np.arange(num_rows)})
+
+    ds = ray.data.from_pandas(df, override_num_blocks=num_blocks)
+
+    # Rows are split in order like `np.array_split`, with the earlier blocks
+    # one row larger.
+    blocks = ray.get(ds.to_arrow_refs())
+    assert [block["number"].to_pylist() for block in blocks] == [
+        part.tolist() for part in np.array_split(np.arange(num_rows), num_blocks)
+    ]
+
+
+def test_from_pandas_override_num_blocks_invalid(ray_start_regular_shared):
+    df = pd.DataFrame({"number": [0]})
+
+    with pytest.raises(ValueError, match="override_num_blocks must be > 0"):
+        ray.data.from_pandas(df, override_num_blocks=0)
+
+
 @pytest.mark.parametrize("enable_pandas_block", [False, True])
 def test_from_pandas_refs(ray_start_regular_shared, enable_pandas_block):
     ctx = ray.data.context.DataContext.get_current()
@@ -170,7 +193,7 @@ def test_to_pandas_tensor_column_cast_pandas(ray_start_regular_shared):
         # Tensor column should be automatically cast to Tensor extension.
         assert isinstance(dtypes[0], TensorDtype)
         # Original df should not be changed.
-        assert not isinstance(in_df.dtypes[0], TensorDtype)
+        assert not isinstance(in_df.dtypes.iloc[0], TensorDtype)
         out_df = ds.to_pandas()
         # Column should be cast back to object dtype when returning back to user.
         assert out_df["a"].dtype.type is np.object_
